@@ -3,10 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>CoH Chatlog Parser</title>
-<script defer src="https://cloud.umami.is/script.js" data-website-id="2ac2a625-6cb3-4e8b-8234-360cece391bf"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<title>TalkTidy v2 · CoH Chatlog Parser</title>
 <style>
 :root {
   --bg: #0f0f13;
@@ -498,10 +495,10 @@ header .sub {
       <button class="toggle-btn active" id="toggleSys">
         <span class="indicator"></span> System Chatter
       </button>
-      <button class="toggle-btn active" id="toggleCombat">
+      <button class="toggle-btn" id="toggleCombat">
         <span class="indicator"></span> Combat Spam
       </button>
-      <button class="toggle-btn active" id="toggleCombatChatter">
+      <button class="toggle-btn" id="toggleCombatChatter">
         <span class="indicator"></span> Combat Chatter
       </button>
       <button class="toggle-btn active" id="toggleTimestamps">
@@ -603,6 +600,15 @@ function updateTokenBadge() {
 
 // Common channels: local, broadcast, supergroup, team, league, tell, global, request, help, private, email, friend
 
+// Apply only to untagged game output. Proc names can contain colons.
+const combatPatterns = [
+  /^[^:]+ heals you (?:with their .+ )?for [\d,]+(?:\.\d+)? (?:health points?|HP)(?: over time)?[.!]?$/i,
+  /^(?:Readying [A-Z][^:]+|Now readying [^:]+ instead of [^:]+|[^:]+ is (?:recharged|still recharging))\.$/,
+  /^[^:]+ protects you from [^:]+ with an? [^:]+\.$/,
+  /^[^:]+ knocks you off your feet with their [^:]+!$/,
+  /^[^:]+ increases your team's damage potential and resistance to Taunt and Placate\.$/
+];
+
 function parseLine(raw) {
   const trimmed = raw.trimEnd();
   if (!trimmed) return null;
@@ -651,6 +657,14 @@ function parseLine(raw) {
     rest = rest.replace(/<[^>]*>\s*/g, '');
   }
 
+  // Classify before emote and speaker detection to keep powers out of the speaker list.
+  if (channel === 'default' && combatPatterns.some(pattern => pattern.test(rest))) {
+    return {
+      raw: trimmed, channel, timestamp, speaker: '', message: rest,
+      isSystem: false, isNPC: false, isCombat: true, isEmote: false, isCombatChatter: false
+    };
+  }
+
   // Extract speaker (before the first \": \")
   let speaker = '';
   let message = rest;
@@ -658,6 +672,15 @@ function parseLine(raw) {
   if (speakerMatch && !speakerMatch[1].startsWith('---') && !speakerMatch[1].startsWith('<')) {
     speaker = speakerMatch[1].trim();
     message = rest.slice(speakerMatch[0].length);
+  }
+
+  // Dialogue can mention powers, damage and enhancement names.
+  if (speaker && channel !== 'default' && channel !== 'sys' && channel !== 'combat') {
+    return {
+      raw: trimmed, channel, timestamp, speaker, message,
+      isSystem: false, isNPC: message.startsWith('"'), isCombat: false,
+      isEmote: false, isCombatChatter: false
+    };
   }
 
   // Combat Chatter detection — enemy attack rolls, damage, status effects
@@ -985,7 +1008,7 @@ function getVisibleText() {
     let s = '';
     if (showTs && l.timestamp) s += '[' + l.timestamp + ']';
     if (showCh && l.channel !== 'default') s += '(' + l.channel + ') ';
-    if (l.speaker) { s += l.speaker; if (!l.isEmote) s += ': '; }
+    if (l.speaker) { s += l.speaker; s += l.isEmote ? ' ' : ': '; }
     s += l.message;
     lines.push(s);
   }
